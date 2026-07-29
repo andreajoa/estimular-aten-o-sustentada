@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Atenção em Jogo
 
-## Getting Started
+Aplicativo responsivo de jogos curtos para praticar atenção visual, memória de
+trabalho e controle da resposta. A experiência foi desenhada para crianças com
+mediação de um adulto, sem anúncios, cronômetros punitivos ou comparação entre
+usuários.
 
-First, run the development server:
+## O que o aplicativo oferece
+
+- Três jogos com níveis Leve, Médio e Desafio.
+- Rodadas curtas, instruções objetivas e alvos de toque confortáveis.
+- Histórico local com precisão, tempo e tentativas reais de cada rodada.
+- Orientações para adultos e linguagem que não substitui avaliação clínica.
+- Layout adaptado a celular, tablet e desktop.
+- Instalação como PWA, navegação em tela cheia e suporte offline.
+- Dados armazenados somente no navegador do aparelho.
+
+## Desenvolvimento
+
+Requer Node.js 20 ou superior.
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Abra [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Antes de publicar:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run lint
+npm run build
+```
 
-## Learn More
+## PWA
 
-To learn more about Next.js, take a look at the following resources:
+O manifesto é gerado por `app/manifest.ts`. O service worker fica em
+`public/sw.js` e pré-armazenha as rotas principais, os ícones e os arquivos
+estáticos necessários para a experiência offline.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Para que a instalação seja oferecida pelo navegador, a versão publicada precisa
+usar HTTPS. No iPhone ou iPad, use **Compartilhar → Adicionar à Tela de Início**.
+No Android e em navegadores compatíveis no computador, use **Instalar
+aplicativo**.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Ao alterar rotas ou ativos do app shell, incremente `CACHE_VERSION` no service
+worker para substituir os caches anteriores.
 
-## Deploy on Vercel
+## Limites responsáveis
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Os resultados descrevem apenas o desempenho dentro de cada rodada. Eles não
+medem desenvolvimento, não estabelecem diagnóstico e não substituem avaliação
+ou acompanhamento profissional.

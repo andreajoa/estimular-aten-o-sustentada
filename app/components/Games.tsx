@@ -1,256 +1,483 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  difficultyLabels,
+  games,
+  normalizeGameId,
+  type Difficulty,
+  type GameId,
+} from "../data/appData";
+import { recordSession, type PracticeSession } from "../lib/progress";
 
-const games = [
-  {
-    id: "caca",
-    title: "Caça aos Detalhes",
-    emoji: "🔎",
-    desc: "Encontre o bichinho ou objeto certo.",
-    color: "from-emerald-400 to-teal-500",
-  },
-  {
-    id: "memoria",
-    title: "Memória Sequencial",
-    emoji: "🧠",
-    desc: "Memorize e repita a sequência.",
-    color: "from-indigo-400 to-purple-500",
-  },
-  {
-    id: "relogio",
-    title: "Desafio do Relógio",
-    emoji: "⏱️",
-    desc: "Clique nas letras certas com atenção.",
-    color: "from-orange-400 to-pink-500",
-  },
-];
+const symbols = ["🐶", "🐱", "🦊", "🐼", "🍎", "🚗", "🎈", "🦋", "🌸", "🧩", "⭐", "🐸"];
+const similarSymbols = ["●", "○", "◉", "◎", "◆", "◇", "■", "□"];
+const memoryChoices: Record<Difficulty, string[]> = {
+  leve: symbols.slice(0, 6),
+  medio: symbols.slice(0, 8),
+  desafio: symbols.slice(0, 8),
+};
+const targetPools: Record<Difficulty, string[]> = {
+  leve: symbols.slice(0, 5),
+  medio: symbols.slice(0, 8),
+  desafio: similarSymbols,
+};
 
-const items = ["🐶", "🐱", "🦊", "🐼", "🌟", "🍎", "🚗", "🎈", "🦋", "🌸", "🧩", "🎯"];
-const cards = ["🐶", "🐱", "🐭", "🐹", "🦊", "🐻", "🐼", "🐨"];
+const difficultyHelp: Record<Difficulty, string> = {
+  leve: "Menos itens e diferenças maiores.",
+  medio: "Mais itens e uma sequência maior.",
+  desafio: "Mais estímulos e diferenças mais sutis.",
+};
 
-function saveProgress(points: number) {
-  const current = Number(localStorage.getItem("attention-progress") || "35");
-  localStorage.setItem("attention-progress", String(Math.min(100, current + points)));
+function seeded(seed: number) {
+  const value = Math.sin(seed * 999) * 10000;
+  return value - Math.floor(value);
 }
 
-function SearchGame() {
-  const [target] = useState(() => items[Math.floor(Math.random() * items.length)]);
-  const board = useMemo(() => [...items, target, target].sort(() => Math.random() - 0.5), [target]);
-  const total = board.filter((x) => x === target).length;
-  const [found, setFound] = useState(0);
+function shuffleWithSeed<T>(items: T[], seed: number) {
+  const result = [...items];
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(seeded(seed + index * 17) * (index + 1));
+    [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
+  }
+  return result;
+}
 
-  function click(item: string) {
-    if (item === target && found < total) {
-      const next = found + 1;
-      setFound(next);
-      saveProgress(2);
+function durationFrom(startedAt: number | null) {
+  if (!startedAt) return 1;
+  return Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+}
+
+function startClock() {
+  return Date.now();
+}
+
+function ResultCard({
+  session,
+  onNext,
+}: {
+  session: PracticeSession;
+  onNext: () => void;
+}) {
+  const message =
+    session.accuracy >= 90
+      ? "Você observou com muito cuidado."
+      : session.accuracy >= 70
+        ? "Boa prática. Seu foco ficou no desafio."
+        : "Você terminou. Agora vale tentar uma versão mais leve.";
+
+  return (
+    <section className="result-card" aria-live="polite">
+      <div className="result-celebration" aria-hidden="true">✦</div>
+      <p className="eyebrow">RODADA CONCLUÍDA</p>
+      <h3>{message}</h3>
+      <div className="result-metrics">
+        <div><strong>{session.accuracy}%</strong><span>de precisão</span></div>
+        <div><strong>{session.correct}</strong><span>respostas certas</span></div>
+        <div><strong>{session.durationSeconds}s</strong><span>nesta rodada</span></div>
+      </div>
+      <button type="button" className="button button-primary button-full" onClick={onNext}>
+        Jogar outra rodada
+      </button>
+      <p className="fine-print">Este resultado descreve apenas a rodada. Ele não mede diagnóstico nem desenvolvimento clínico.</p>
+    </section>
+  );
+}
+
+function SearchGame({ difficulty }: { difficulty: Difficulty }) {
+  const [round, setRound] = useState(1);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [errors, setErrors] = useState(0);
+  const [result, setResult] = useState<PracticeSession | null>(null);
+  const startedAt = useRef<number | null>(null);
+
+  const config = difficulty === "leve"
+    ? { cells: 12, targets: 3 }
+    : difficulty === "medio"
+      ? { cells: 20, targets: 4 }
+      : { cells: 30, targets: 5 };
+
+  const board = useMemo(() => {
+    const targetIndex = (round * 3 + config.cells) % symbols.length;
+    const target = symbols[targetIndex];
+    const distractors = symbols.filter((item) => item !== target);
+    const cells = [
+      ...Array.from({ length: config.targets }, () => target),
+      ...Array.from(
+        { length: config.cells - config.targets },
+        (_, index) => distractors[(index + round * 2) % distractors.length],
+      ),
+    ];
+    return { target, cells: shuffleWithSeed(cells, round * 41 + config.cells) };
+  }, [config.cells, config.targets, round]);
+
+  const correctSelected = selected.filter((index) => board.cells[index] === board.target).length;
+
+  function choose(index: number) {
+    if (selected.includes(index) || result) return;
+    if (!startedAt.current) startedAt.current = startClock();
+
+    const nextSelected = [...selected, index];
+    setSelected(nextSelected);
+
+    if (board.cells[index] !== board.target) {
+      setErrors((current) => current + 1);
+      return;
+    }
+
+    if (correctSelected + 1 === config.targets) {
+      const session = recordSession({
+        gameId: "busca-visual",
+        difficulty,
+        durationSeconds: durationFrom(startedAt.current),
+        correct: config.targets,
+        errors,
+      });
+      setResult(session);
     }
   }
 
+  function nextRound() {
+    setRound((current) => current + 1);
+    setSelected([]);
+    setErrors(0);
+    setResult(null);
+    startedAt.current = null;
+  }
+
+  if (result) return <ResultCard session={result} onNext={nextRound} />;
+
   return (
-    <div className="rounded-[2rem] bg-white p-5 shadow-xl">
-      <div className="mb-5 rounded-3xl bg-emerald-50 p-5 text-center">
-        <p className="text-sm font-bold text-emerald-700">Encontre todos iguais a este:</p>
-        <div className="mt-2 text-6xl">{target}</div>
-        <p className="mt-2 font-black text-slate-800">{found}/{total} encontrados</p>
+    <section className="game-stage" aria-labelledby="search-instruction">
+      <div className="game-instruction">
+        <div>
+          <p className="eyebrow">SEU ALVO</p>
+          <h2 id="search-instruction">Encontre todos os <span className="target-symbol">{board.target}</span></h2>
+        </div>
+        <div className="round-count" aria-label={`${correctSelected} de ${config.targets} encontrados`}>
+          <strong>{correctSelected}/{config.targets}</strong>
+          <span>encontrados</span>
+        </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-3 sm:grid-cols-6">
-        {board.map((item, i) => (
-          <button
-            key={i}
-            onClick={() => click(item)}
-            className="aspect-square rounded-3xl border-2 border-slate-100 bg-slate-50 text-4xl shadow-sm transition hover:scale-105 hover:border-emerald-300 active:scale-95"
-          >
-            {item}
-          </button>
-        ))}
+      <div className={`search-grid search-grid-${difficulty}`}>
+        {board.cells.map((symbol, index) => {
+          const wasSelected = selected.includes(index);
+          const isCorrect = symbol === board.target;
+          return (
+            <button
+              type="button"
+              key={`${round}-${index}`}
+              onClick={() => choose(index)}
+              disabled={wasSelected}
+              aria-label={wasSelected && isCorrect ? `${symbol}, encontrado` : `Símbolo ${symbol}`}
+              className={`symbol-button ${wasSelected ? (isCorrect ? "is-correct" : "is-error") : ""}`}
+            >
+              {symbol}
+              {wasSelected && <span className="answer-mark" aria-hidden="true">{isCorrect ? "✓" : "×"}</span>}
+            </button>
+          );
+        })}
       </div>
-
-      {found >= total && <Success />}
-    </div>
+      <p className="game-note">Sem cronômetro. Observe com calma e toque uma vez em cada item.</p>
+    </section>
   );
 }
 
-function MemoryGame() {
-  const sequence = useMemo(() => Array.from({ length: 4 }, () => cards[Math.floor(Math.random() * cards.length)]), []);
-  const [show, setShow] = useState(true);
+function MemoryGame({ difficulty }: { difficulty: Difficulty }) {
+  const [round, setRound] = useState(1);
+  const [phase, setPhase] = useState<"ready" | "show" | "answer" | "result">("ready");
   const [answer, setAnswer] = useState<string[]>([]);
+  const [result, setResult] = useState<PracticeSession | null>(null);
+  const startedAt = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    const t = setTimeout(() => setShow(false), 3500);
-    return () => clearTimeout(t);
+  const length = difficulty === "leve" ? 3 : difficulty === "medio" ? 4 : 5;
+  const showTime = difficulty === "leve" ? 4200 : difficulty === "medio" ? 3600 : 3200;
+  const choices = memoryChoices[difficulty];
+
+  const sequence = useMemo(
+    () => Array.from({ length }, (_, index) => choices[(round * 2 + index * 3) % choices.length]),
+    [choices, length, round],
+  );
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
   }, []);
 
-  const finished = answer.length === sequence.length;
-  const correct = finished && JSON.stringify(answer) === JSON.stringify(sequence);
+  function start() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    startedAt.current = startClock();
+    setAnswer([]);
+    setPhase("show");
+    timerRef.current = window.setTimeout(() => setPhase("answer"), showTime);
+  }
 
-  useEffect(() => {
-    if (correct) saveProgress(8);
-  }, [correct]);
+  function choose(symbol: string) {
+    if (phase !== "answer") return;
+    const next = [...answer, symbol];
+    setAnswer(next);
 
-  return (
-    <div className="rounded-[2rem] bg-white p-5 shadow-xl">
-      {show ? (
-        <div className="text-center">
-          <p className="mb-4 font-black text-slate-800">Memorize a sequência:</p>
-          <div className="flex flex-wrap justify-center gap-3">
-            {sequence.map((c, i) => (
-              <div key={i} className="grid h-20 w-20 place-items-center rounded-3xl bg-indigo-100 text-4xl shadow">
-                {c}
-              </div>
-            ))}
-          </div>
-          <p className="mt-4 text-sm font-bold text-slate-500">Vai desaparecer em alguns segundos...</p>
+    if (next.length === sequence.length) {
+      const correct = next.filter((item, index) => item === sequence[index]).length;
+      const session = recordSession({
+        gameId: "sequencia-visual",
+        difficulty,
+        durationSeconds: durationFrom(startedAt.current),
+        correct,
+        errors: sequence.length - correct,
+      });
+      setResult(session);
+      setPhase("result");
+    }
+  }
+
+  function nextRound() {
+    setRound((current) => current + 1);
+    setAnswer([]);
+    setResult(null);
+    setPhase("ready");
+    startedAt.current = null;
+  }
+
+  if (phase === "result" && result) return <ResultCard session={result} onNext={nextRound} />;
+
+  if (phase === "ready") {
+    return (
+      <section className="game-stage game-ready">
+        <div className="ready-visual" aria-hidden="true">1 · 2 · 3</div>
+        <p className="eyebrow">SEQUÊNCIA VISUAL</p>
+        <h2>Observe {length} símbolos e repita na mesma ordem</h2>
+        <p>Os símbolos ficam visíveis por alguns segundos. Você poderá responder no seu ritmo.</p>
+        <button type="button" className="button button-primary" onClick={start}>Mostrar sequência</button>
+      </section>
+    );
+  }
+
+  if (phase === "show") {
+    return (
+      <section className="game-stage memory-show" aria-live="polite">
+        <p className="eyebrow">OBSERVE COM CALMA</p>
+        <h2>Guarde esta ordem</h2>
+        <div className="memory-sequence">
+          {sequence.map((symbol, index) => (
+            <div key={`${symbol}-${index}`}><span>{index + 1}</span>{symbol}</div>
+          ))}
         </div>
-      ) : (
-        <>
-          <p className="mb-3 text-center font-black text-slate-800">
-            Repita a sequência: {answer.join(" ")}
-          </p>
-
-          <div className="grid grid-cols-4 gap-3">
-            {cards.map((c, i) => (
-              <button
-                key={i}
-                disabled={finished}
-                onClick={() => setAnswer([...answer, c])}
-                className="rounded-3xl border-2 border-slate-100 bg-slate-50 p-4 text-4xl shadow-sm transition hover:scale-105 hover:border-indigo-300 active:scale-95"
-              >
-                {c}
-              </button>
-            ))}
-          </div>
-
-          {finished && (
-            correct ? <Success /> : (
-              <div className="mt-5 rounded-3xl bg-rose-50 p-5 text-center">
-                <div className="text-4xl">🙂</div>
-                <p className="mt-2 font-black text-rose-700">Quase! Tente novamente.</p>
-                <p className="text-sm text-slate-500">Sequência correta: {sequence.join(" ")}</p>
-                <button onClick={() => location.reload()} className="mt-4 rounded-2xl bg-slate-950 px-5 py-3 font-black text-white">
-                  Jogar de novo
-                </button>
-              </div>
-            )
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function ClockGame() {
-  const letters = "AABBCCAADDEAAFAAGAAH".split("");
-  const correct = letters.map((l, i) => (l === "A" ? i : -1)).filter((i) => i >= 0);
-  const [selected, setSelected] = useState<number[]>([]);
-  const score = selected.filter((i) => correct.includes(i)).length;
-
-  useEffect(() => {
-    if (score === correct.length) saveProgress(8);
-  }, [score, correct.length]);
+        <div className="memory-timer" style={{ "--show-time": `${showTime}ms` } as React.CSSProperties}><span /></div>
+      </section>
+    );
+  }
 
   return (
-    <div className="rounded-[2rem] bg-white p-5 shadow-xl">
-      <div className="mb-5 rounded-3xl bg-orange-50 p-5 text-center">
-        <p className="font-black text-slate-800">Clique em todas as letras</p>
-        <div className="mt-2 text-6xl font-black text-orange-500">A</div>
-        <p className="mt-2 font-black text-slate-700">{score}/{correct.length}</p>
+    <section className="game-stage" aria-labelledby="memory-instruction">
+      <div className="game-instruction">
+        <div>
+          <p className="eyebrow">AGORA É SUA VEZ</p>
+          <h2 id="memory-instruction">Monte a sequência</h2>
+        </div>
+        <div className="round-count"><strong>{answer.length}/{sequence.length}</strong><span>escolhidos</span></div>
       </div>
-
-      <div className="flex flex-wrap justify-center gap-3">
-        {letters.map((l, i) => (
-          <button
-            key={i}
-            onClick={() => !selected.includes(i) && setSelected([...selected, i])}
-            className={`h-14 w-14 rounded-2xl border-2 text-xl font-black transition active:scale-95 ${
-              selected.includes(i)
-                ? correct.includes(i)
-                  ? "border-green-400 bg-green-100 text-green-700"
-                  : "border-red-400 bg-red-100 text-red-700"
-                : "border-slate-100 bg-slate-50 text-slate-700 hover:border-orange-300"
-            }`}
-          >
-            {l}
+      <div className="answer-slots" aria-label="Sua resposta">
+        {sequence.map((_, index) => <div key={index}>{answer[index] ?? <span>{index + 1}</span>}</div>)}
+      </div>
+      <div className="choice-grid">
+        {choices.map((symbol) => (
+          <button type="button" key={symbol} onClick={() => choose(symbol)} className="symbol-button" aria-label={`Escolher ${symbol}`}>
+            {symbol}
           </button>
         ))}
       </div>
-
-      {score === correct.length && <Success />}
-    </div>
+    </section>
   );
 }
 
-function Success() {
+function TargetGame({ difficulty }: { difficulty: Difficulty }) {
+  const [round, setRound] = useState(1);
+  const [started, setStarted] = useState(false);
+  const [index, setIndex] = useState(0);
+  const [correct, setCorrect] = useState(0);
+  const [errors, setErrors] = useState(0);
+  const [feedback, setFeedback] = useState<"correct" | "error" | null>(null);
+  const [result, setResult] = useState<PracticeSession | null>(null);
+  const startedAt = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const length = difficulty === "leve" ? 12 : difficulty === "medio" ? 18 : 24;
+  const pool = targetPools[difficulty];
+  const target = pool[(round * 3) % pool.length];
+  const sequence = useMemo(
+    () => {
+      const distractors = pool.filter((symbol) => symbol !== target);
+      return Array.from({ length }, (_, position) => (
+        position % 3 === 0 ? target : distractors[(position * 2 + round + 1) % distractors.length]
+      ));
+    },
+    [length, pool, round, target],
+  );
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
+  function start() {
+    startedAt.current = startClock();
+    setStarted(true);
+  }
+
+  function respond(saysTarget: boolean) {
+    if (feedback || result) return;
+    const isTarget = sequence[index] === target;
+    const wasCorrect = saysTarget === isTarget;
+    const nextCorrect = correct + (wasCorrect ? 1 : 0);
+    const nextErrors = errors + (wasCorrect ? 0 : 1);
+
+    setCorrect(nextCorrect);
+    setErrors(nextErrors);
+    setFeedback(wasCorrect ? "correct" : "error");
+
+    timerRef.current = window.setTimeout(() => {
+      if (index === sequence.length - 1) {
+        const session = recordSession({
+          gameId: "alvo-certo",
+          difficulty,
+          durationSeconds: durationFrom(startedAt.current),
+          correct: nextCorrect,
+          errors: nextErrors,
+        });
+        setResult(session);
+        return;
+      }
+      setIndex((current) => current + 1);
+      setFeedback(null);
+    }, 340);
+  }
+
+  function nextRound() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setRound((current) => current + 1);
+    setStarted(false);
+    setIndex(0);
+    setCorrect(0);
+    setErrors(0);
+    setFeedback(null);
+    setResult(null);
+    startedAt.current = null;
+  }
+
+  if (result) return <ResultCard session={result} onNext={nextRound} />;
+
+  if (!started) {
+    return (
+      <section className="game-stage game-ready">
+        <div className="target-demo" aria-hidden="true">{target}</div>
+        <p className="eyebrow">ALVO CERTO</p>
+        <h2>Responda “é o alvo” somente quando aparecer {target}</h2>
+        <p>Não há limite de tempo. Observe primeiro e escolha depois.</p>
+        <button type="button" className="button button-primary" onClick={start}>Começar rodada</button>
+      </section>
+    );
+  }
+
   return (
-    <div className="mt-5 rounded-3xl bg-green-50 p-5 text-center">
-      <div className="text-5xl">🎉</div>
-      <p className="mt-2 text-xl font-black text-green-700">Muito bem!</p>
-      <p className="text-sm text-slate-500">Você treinou sua atenção.</p>
-      <button onClick={() => location.reload()} className="mt-4 rounded-2xl bg-slate-950 px-5 py-3 font-black text-white">
-        Jogar de novo
-      </button>
-    </div>
+    <section className="game-stage target-stage" aria-labelledby="target-instruction">
+      <div className="target-topline">
+        <div><span>ALVO</span><strong>{target}</strong></div>
+        <p>{index + 1} de {sequence.length}</p>
+      </div>
+      <div
+        className={`current-stimulus ${feedback ? `feedback-${feedback}` : ""}`}
+        aria-live="polite"
+      >
+        {sequence[index]}
+        {feedback && <span aria-hidden="true">{feedback === "correct" ? "✓" : "×"}</span>}
+      </div>
+      <h2 id="target-instruction" className="sr-only">O símbolo mostrado é o alvo?</h2>
+      <div className="target-actions">
+        <button type="button" className="button answer-no" onClick={() => respond(false)} disabled={Boolean(feedback)}>
+          Não é
+        </button>
+        <button type="button" className="button answer-yes" onClick={() => respond(true)} disabled={Boolean(feedback)}>
+          É o alvo
+        </button>
+      </div>
+      <div className="trial-progress" aria-hidden="true"><span style={{ width: `${((index + 1) / sequence.length) * 100}%` }} /></div>
+    </section>
   );
 }
 
 export default function Games() {
-  const [active, setActive] = useState("caca");
-
-  const current = games.find((g) => g.id === active)!;
+  const searchParams = useSearchParams();
+  const requested = normalizeGameId(searchParams.get("jogo") ?? "");
+  const [active, setActive] = useState<GameId>(requested ?? "busca-visual");
+  const [difficulty, setDifficulty] = useState<Difficulty>("leve");
+  const current = games.find((game) => game.id === active) ?? games[0];
 
   return (
-    <main className="min-h-screen bg-[#f6f8ff] px-4 py-10 md:px-8 md:py-16">
-      <section className="mx-auto max-w-7xl">
-        <div className="mb-8 rounded-[2.5rem] bg-gradient-to-br from-indigo-600 via-purple-600 to-cyan-500 p-6 text-center text-white shadow-2xl md:p-12">
-          <div className="text-5xl">🎮</div>
-          <h1 className="mt-3 text-4xl font-black md:text-6xl">Jogos Interativos</h1>
-          <p className="mx-auto mt-3 max-w-2xl text-white/85">
-            Escolha um jogo, pratique atenção e desbloqueie progresso de forma divertida.
-          </p>
-          <Link href="/" className="mt-6 inline-block rounded-2xl bg-white px-5 py-3 font-black text-indigo-700">
-            Voltar para início
-          </Link>
+    <main className="page games-page">
+      <header className="page-hero compact-hero">
+        <div className="shell">
+          <p className="eyebrow">SESSÕES CURTAS · SEM ANÚNCIOS</p>
+          <h1>Escolha um desafio e comece no nível mais confortável</h1>
+          <p>Cada rodada registra apenas o que aconteceu no jogo. A criança pode parar quando quiser.</p>
         </div>
+      </header>
 
-        <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
-          <aside className="space-y-4">
-            {games.map((g) => (
-              <button
-                key={g.id}
-                onClick={() => setActive(g.id)}
-                className={`w-full rounded-[2rem] p-5 text-left shadow-lg transition ${
-                  active === g.id
-                    ? "bg-slate-950 text-white scale-[1.02]"
-                    : "bg-white text-slate-800 hover:scale-[1.01]"
-                }`}
-              >
-                <div className={`mb-4 grid h-16 w-16 place-items-center rounded-3xl bg-gradient-to-br ${g.color} text-3xl`}>
-                  {g.emoji}
-                </div>
-                <h2 className="text-xl font-black">{g.title}</h2>
-                <p className={`mt-1 text-sm ${active === g.id ? "text-white/70" : "text-slate-500"}`}>
-                  {g.desc}
-                </p>
-              </button>
-            ))}
-          </aside>
-
-          <section>
-            <div className="mb-5 rounded-[2rem] bg-white p-5 shadow-lg">
-              <div className={`mb-4 grid h-16 w-16 place-items-center rounded-3xl bg-gradient-to-br ${current.color} text-3xl text-white`}>
-                {current.emoji}
-              </div>
-              <h2 className="text-3xl font-black text-slate-950">{current.title}</h2>
-              <p className="mt-1 text-slate-500">{current.desc}</p>
+      <section className="shell game-layout">
+        <aside className="game-controls" aria-label="Configuração do jogo">
+          <div className="control-block">
+            <p className="control-label">1. Escolha o jogo</p>
+            <div className="game-tabs">
+              {games.map((game) => (
+                <button
+                  type="button"
+                  key={game.id}
+                  onClick={() => setActive(game.id)}
+                  aria-pressed={active === game.id}
+                  className={active === game.id ? "is-active" : ""}
+                >
+                  <span aria-hidden="true">{game.emoji}</span>
+                  <div><strong>{game.title}</strong><small>{game.skill}</small></div>
+                </button>
+              ))}
             </div>
+          </div>
 
-            {active === "caca" && <SearchGame />}
-            {active === "memoria" && <MemoryGame />}
-            {active === "relogio" && <ClockGame />}
-          </section>
+          <div className="control-block">
+            <p className="control-label">2. Ajuste o nível</p>
+            <div className="difficulty-picker">
+              {(Object.keys(difficultyLabels) as Difficulty[]).map((level) => (
+                <button
+                  type="button"
+                  key={level}
+                  onClick={() => setDifficulty(level)}
+                  aria-pressed={difficulty === level}
+                  className={difficulty === level ? "is-active" : ""}
+                >
+                  {difficultyLabels[level]}
+                </button>
+              ))}
+            </div>
+            <p className="control-help">{difficultyHelp[difficulty]}</p>
+          </div>
+        </aside>
+
+        <div className="game-area">
+          <div className={`game-heading game-color-${current.color}`}>
+            <div className="game-heading-icon" aria-hidden="true">{current.emoji}</div>
+            <div>
+              <p className="eyebrow">JOGO ATUAL</p>
+              <h2>{current.title}</h2>
+              <p>{current.description}</p>
+            </div>
+          </div>
+
+          <div key={`${active}-${difficulty}`}>
+            {active === "busca-visual" && <SearchGame difficulty={difficulty} />}
+            {active === "sequencia-visual" && <MemoryGame difficulty={difficulty} />}
+            {active === "alvo-certo" && <TargetGame difficulty={difficulty} />}
+          </div>
         </div>
       </section>
     </main>
