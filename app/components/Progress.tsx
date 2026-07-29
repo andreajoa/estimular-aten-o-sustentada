@@ -1,140 +1,131 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
+import { difficultyLabels } from "../data/appData";
+import { gameLabel, resetProgress, useProgress } from "../lib/progress";
 
-const achievements = [
-  { title: "Primeiro Jogo", desc: "Jogou pela primeira vez", emoji: "🌟" },
-  { title: "Foco Forte", desc: "Chegou a 50% de progresso", emoji: "🎯" },
-  { title: "Explorador", desc: "Testou mais de um jogo", emoji: "🧭" },
-  { title: "Constância", desc: "Registrou prática", emoji: "🔥" },
-];
+function formatDuration(seconds: number) {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes}min ${remainder}s` : `${minutes}min`;
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
 
 export default function Progress() {
-  const [progress, setProgress] = useState(35);
-  const [sessions, setSessions] = useState(0);
+  const data = useProgress();
+  const totalSeconds = data.sessions.reduce((sum, session) => sum + session.durationSeconds, 0);
+  const averageAccuracy = data.sessions.length
+    ? Math.round(data.sessions.reduce((sum, session) => sum + session.accuracy, 0) / data.sessions.length)
+    : 0;
+  const gameCount = new Set(data.sessions.map((session) => session.gameId)).size;
+  const chartSessions = [...data.sessions].slice(0, 7).reverse();
 
-  useEffect(() => {
-    setProgress(Number(localStorage.getItem("attention-progress") || "35"));
-    setSessions(Number(localStorage.getItem("attention-sessions") || "0"));
-  }, []);
-
-  function addPractice() {
-    const nextProgress = Math.min(100, progress + 5);
-    const nextSessions = sessions + 1;
-
-    setProgress(nextProgress);
-    setSessions(nextSessions);
-
-    localStorage.setItem("attention-progress", String(nextProgress));
-    localStorage.setItem("attention-sessions", String(nextSessions));
+  function clearHistory() {
+    if (window.confirm("Apagar todo o histórico salvo neste aparelho? Esta ação não pode ser desfeita.")) {
+      resetProgress();
+    }
   }
 
-  function reset() {
-    setProgress(35);
-    setSessions(0);
-    localStorage.setItem("attention-progress", "35");
-    localStorage.setItem("attention-sessions", "0");
+  if (data.sessions.length === 0) {
+    return (
+      <main className="page">
+        <header className="page-hero compact-hero">
+          <div className="shell">
+            <p className="eyebrow">HISTÓRICO DE PRÁTICA</p>
+            <h1>Dados reais, sem porcentagem inventada de evolução</h1>
+            <p>O aplicativo registra somente as rodadas realizadas neste aparelho.</p>
+          </div>
+        </header>
+        <section className="shell section">
+          <div className="empty-state">
+            <div className="empty-icon" aria-hidden="true">▥</div>
+            <p className="eyebrow">AINDA ESTÁ VAZIO</p>
+            <h2>Faça a primeira rodada para criar o histórico</h2>
+            <p>Depois você verá o jogo, o nível, o tempo usado e a precisão daquela rodada.</p>
+            <Link href="/jogos" className="button button-primary">Começar agora</Link>
+          </div>
+        </section>
+      </main>
+    );
   }
 
   return (
-    <main className="min-h-screen bg-[#f6f8ff] px-4 py-10 md:px-8 md:py-16">
-      <section className="mx-auto max-w-7xl">
-        <div className="mb-8 rounded-[2.5rem] bg-gradient-to-br from-indigo-600 via-purple-600 to-cyan-500 p-6 text-center text-white shadow-2xl md:p-12">
-          <div className="text-5xl">📈</div>
-          <h1 className="mt-3 text-4xl font-black md:text-6xl">Progresso da Criança</h1>
-          <p className="mx-auto mt-3 max-w-2xl text-white/85">
-            Acompanhe a evolução dos jogos e celebre cada pequena conquista.
-          </p>
-          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-            <Link href="/jogos" className="rounded-2xl bg-white px-5 py-3 font-black text-indigo-700">
-              🎮 Ir para jogos
-            </Link>
-            <Link href="/" className="rounded-2xl bg-white/15 px-5 py-3 font-black text-white ring-1 ring-white/30">
-              Voltar ao início
-            </Link>
-          </div>
+    <main className="page">
+      <header className="page-hero compact-hero">
+        <div className="shell">
+          <p className="eyebrow">HISTÓRICO DE PRÁTICA</p>
+          <h1>Veja o que foi jogado, sem transformar desempenho em diagnóstico</h1>
+          <p>Todos os dados ficam somente neste aparelho e podem ser apagados quando você quiser.</p>
+        </div>
+      </header>
+
+      <section className="shell section progress-section">
+        <div className="metric-grid">
+          <article><span>RODADAS</span><strong>{data.sessions.length}</strong><p>concluídas</p></article>
+          <article><span>TEMPO TOTAL</span><strong>{formatDuration(totalSeconds)}</strong><p>em jogo</p></article>
+          <article><span>PRECISÃO MÉDIA</span><strong>{averageAccuracy}%</strong><p>nas rodadas</p></article>
+          <article><span>JOGOS</span><strong>{gameCount}/3</strong><p>experimentados</p></article>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[1fr_420px]">
-          <div className="rounded-[2rem] bg-slate-950 p-6 text-white shadow-2xl md:p-8">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-bold text-white/60">Progresso atual</p>
-                <h2 className="mt-2 text-6xl font-black">{progress}%</h2>
-                <p className="mt-2 text-white/70">
-                  {sessions} sessão{sessions === 1 ? "" : "ões"} registrada{sessions === 1 ? "" : "s"}.
-                </p>
-              </div>
-              <div className="text-6xl">🏆</div>
+        <div className="progress-grid">
+          <article className="panel chart-panel">
+            <div className="panel-heading">
+              <div><p className="eyebrow">ÚLTIMAS RODADAS</p><h2>Precisão registrada</h2></div>
+              <span>Não é medida clínica</span>
             </div>
-
-            <div className="mt-8 h-5 overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-300 to-indigo-400 transition-all duration-700"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
-              <button onClick={addPractice} className="rounded-2xl bg-white px-5 py-4 font-black text-slate-950">
-                + Registrar prática
-              </button>
-              <button onClick={reset} className="rounded-2xl bg-white/10 px-5 py-4 font-black text-white ring-1 ring-white/20">
-                Reiniciar progresso
-              </button>
-            </div>
-          </div>
-
-          <div className="rounded-[2rem] bg-white p-6 shadow-xl md:p-8">
-            <h3 className="text-2xl font-black text-slate-950">Resumo</h3>
-            <div className="mt-6 space-y-4">
-              <div className="rounded-3xl bg-indigo-50 p-5">
-                <div className="text-3xl">🧠</div>
-                <div className="mt-2 text-2xl font-black text-indigo-700">{progress >= 70 ? "Excelente" : progress >= 50 ? "Bom avanço" : "Em desenvolvimento"}</div>
-                <p className="text-sm text-slate-600">Nível atual de prática</p>
-              </div>
-              <div className="rounded-3xl bg-emerald-50 p-5">
-                <div className="text-3xl">✅</div>
-                <div className="mt-2 text-2xl font-black text-emerald-700">{sessions}</div>
-                <p className="text-sm text-slate-600">Práticas registradas</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-6 grid gap-5 md:grid-cols-4">
-          {achievements.map((a, i) => {
-            const unlocked = i === 0 || progress >= 50 + i * 10;
-            return (
-              <div
-                key={a.title}
-                className={`rounded-[2rem] border p-6 text-center shadow-lg ${
-                  unlocked ? "border-indigo-100 bg-white" : "border-slate-100 bg-white/60 opacity-60"
-                }`}
-              >
-                <div className="text-4xl">{a.emoji}</div>
-                <h3 className="mt-3 font-black text-slate-950">{a.title}</h3>
-                <p className="mt-1 text-sm text-slate-500">{a.desc}</p>
-                <div className={`mt-4 rounded-full px-3 py-2 text-xs font-black ${
-                  unlocked ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-400"
-                }`}>
-                  {unlocked ? "Desbloqueada" : "Bloqueada"}
+            <div className="bar-chart" aria-label="Precisão das últimas sete rodadas">
+              {chartSessions.map((session) => (
+                <div key={session.id}>
+                  <span className="bar-value">{session.accuracy}%</span>
+                  <div className="bar-track"><span style={{ height: `${Math.max(6, session.accuracy)}%` }} /></div>
+                  <small>{gameLabel(session.gameId).split(" ")[0]}</small>
                 </div>
-              </div>
-            );
-          })}
+              ))}
+            </div>
+          </article>
+
+          <article className="panel privacy-panel">
+            <div className="privacy-mark" aria-hidden="true">✓</div>
+            <p className="eyebrow">PRIVACIDADE</p>
+            <h2>Sem conta, anúncios ou rastreamento da criança</h2>
+            <p>O histórico usa o armazenamento do navegador. Se os dados do navegador forem apagados, o histórico também será.</p>
+            <button type="button" className="text-button danger-text" onClick={clearHistory}>Apagar meu histórico</button>
+          </article>
         </div>
 
-        <div className="mt-6 rounded-[2rem] bg-white p-6 shadow-xl md:p-8">
-          <h3 className="text-2xl font-black text-slate-950">Sugestão para hoje</h3>
-          <p className="mt-2 text-slate-600">
-            Faça uma rodada curta de 5 a 10 minutos. O objetivo não é acertar tudo, é praticar atenção com leveza.
-          </p>
-          <Link href="/jogos" className="mt-5 inline-block rounded-2xl bg-slate-950 px-6 py-4 font-black text-white">
-            Começar agora
-          </Link>
-        </div>
+        <article className="panel history-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">DETALHES</p><h2>Rodadas recentes</h2></div>
+            <Link href="/jogos" className="button button-primary">Jogar novamente</Link>
+          </div>
+          <div className="history-table" role="table" aria-label="Histórico das rodadas">
+            <div className="history-row history-head" role="row">
+              <span role="columnheader">Jogo</span>
+              <span role="columnheader">Nível</span>
+              <span role="columnheader">Precisão</span>
+              <span role="columnheader">Tempo</span>
+              <span role="columnheader">Data</span>
+            </div>
+            {data.sessions.slice(0, 12).map((session) => (
+              <div className="history-row" role="row" key={session.id}>
+                <strong role="cell">{gameLabel(session.gameId)}</strong>
+                <span role="cell">{difficultyLabels[session.difficulty]}</span>
+                <span role="cell"><b>{session.accuracy}%</b> · {session.correct} certas</span>
+                <span role="cell">{formatDuration(session.durationSeconds)}</span>
+                <span role="cell">{formatDate(session.playedAt)}</span>
+              </div>
+            ))}
+          </div>
+        </article>
       </section>
     </main>
   );
