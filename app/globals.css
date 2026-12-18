@@ -2545,3 +2545,17 @@ h3 {
     transition-duration: 0.01ms !important;
   }
 }
+
+.contato-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 14px;
+  padding: 28px 16px 32px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+.contato-footer strong { color: var(--navy); }
+.contato-footer a { color: var(--terracotta); font-weight: 600; }

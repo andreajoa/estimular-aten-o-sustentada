@@ -178,6 +178,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       <div id="conteudo">{children}</div>
 
+      <footer className="contato-footer">
+        <strong>Margareth Almeida · Neuropsicopedagoga</strong>
+        <span>
+          WhatsApp <a href="https://wa.me/5513978141244" target="_blank" rel="noopener noreferrer">(13) 97814-1244</a>
+          {" · "}
+          <a href="mailto:contato@neuromargareth.com.br">contato@neuromargareth.com.br</a>
+        </span>
+      </footer>
+
       <nav className="mobile-nav" aria-label="Navegação principal">
         {navigation.map((item) => (
           <Link
